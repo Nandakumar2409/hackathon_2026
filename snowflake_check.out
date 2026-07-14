@@ -1,0 +1,19 @@
+{
+  "status": "PASSED",
+  "message": "Snowflake connection established and validated.",
+  "connection": {
+    "account": "FKUMFVH-JA80332",
+    "user": "KAMALESH_EPAM",
+    "role": "TEAM_LOGIC_DETEC",
+    "warehouse": "COMPUTE_WH",
+    "database": "ANALYTICS_DB",
+    "schema": "PUBLIC"
+  },
+  "validation": {
+    "account": "KO77411",
+    "role": "TEAM_LOGIC_DETEC",
+    "warehouse": "COMPUTE_WH",
+    "database": "ANALYTICS_DB",
+    "schema": "PUBLIC"
+  }
+}

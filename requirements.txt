@@ -1,0 +1,6 @@
+# Validated stack for this project: Python >=3.12,<3.13
+faker==37.4.2; python_version >= "3.12" and python_version < "3.13"
+pandas==2.2.3; python_version >= "3.12" and python_version < "3.13"
+SQLAlchemy==2.0.41; python_version >= "3.12" and python_version < "3.13"
+pyodbc==5.1.0; python_version >= "3.12" and python_version < "3.13"
+snowflake-snowpark-python==1.53.0; python_version >= "3.12" and python_version < "3.13"

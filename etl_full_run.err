@@ -1,0 +1,2 @@
+C:\Users\KamaleshwaranKandhas\AppData\Local\Programs\Python\Python312\Lib\contextlib.py:137: SAWarning: Unrecognized server version info '17.0.1115.1'.  Some SQL Server features may not function properly.
+  return next(self.gen)
