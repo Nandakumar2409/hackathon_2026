@@ -6,7 +6,7 @@ You are correct about the pipeline pattern:
 
 CSV source files -> SQL Server staging layer -> SQL Server ODS target tables
 
-Both staging and target layers are in the same SQL Server database, INSURANCE_ODS_DB, but logically separated by schema and usage:
+Both staging and target layers are in the same SQL Server database, insurance-db, but logically separated by schema and usage:
 
 - Source landing and batch orchestration: stg and etl schemas
 - Curated operational data store: dbo schema
@@ -18,6 +18,11 @@ This design supports:
 - DQ rejection traceability
 - Controlled upserts with SQL MERGE
 - Temporal history for policy changes via system-versioned table behavior
+
+The repository now also supports an independent reverse ETL use case:
+
+- SQL Server reporting tables -> local CSV files (`data/export`)
+- Separate runner, logs, and verification scripts so file-to-db and db-to-file executions do not impact each other
 
 ---
 
@@ -40,6 +45,13 @@ This design supports:
 4. Claims
 
 This order ensures parent keys are available before child entities are merged.
+
+### 2.3 Reverse ETL flow (independent)
+
+1. SQL reporting tables in `dbo` are generated/refreshed.
+2. Reporting rows are exported to local CSV files under `data/export`.
+3. Export-level run telemetry is recorded in `etl.Batch_Run`, `etl.File_Run`, and `dbo.Audit_Process_Log` using `REVEXP_` process names.
+4. Output verification compares SQL row counts against generated CSV files.
 
 ---
 

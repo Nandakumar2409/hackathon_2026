@@ -12,9 +12,11 @@ def build_engine():
     conn_str = os.getenv(
         "MSSQL_ODBC_CONN",
         "DRIVER={ODBC Driver 17 for SQL Server};"
-        "SERVER=localhost;"
-        "DATABASE=INSURANCE_ODS_DB;"
-        "Trusted_Connection=yes;"
+        "SERVER=logic-server-681700.database.windows.net;"
+        "DATABASE=insurance-db;"
+        "UID=kamaleshwaran_kandhasamy;"
+        "PWD=Curdrice@681700;"
+        "Encrypt=yes;"
         "TrustServerCertificate=yes;",
     )
     return create_engine(f"mssql+pyodbc:///?odbc_connect={quote_plus(conn_str)}", future=True, pool_pre_ping=True)

@@ -18,9 +18,11 @@ def build_engine() -> Engine:
     conn_str = os.getenv(
         "MSSQL_ODBC_CONN",
         "DRIVER={ODBC Driver 17 for SQL Server};"
-        "SERVER=localhost;"
-        "DATABASE=INSURANCE_ODS_DB;"
-        "Trusted_Connection=yes;"
+        "SERVER=logic-server-681700.database.windows.net;"
+        "DATABASE=insurance-db;"
+        "UID=kamaleshwaran_kandhasamy;"
+        "PWD=Curdrice@681700;"
+        "Encrypt=yes;"
         "TrustServerCertificate=yes;",
     )
     engine = sqlalchemy.create_engine(
@@ -1021,7 +1023,7 @@ def run_pipeline(data_dir: str, run_type: str):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Incremental upsert ETL for INSURANCE_ODS_DB.")
+    parser = argparse.ArgumentParser(description="Incremental upsert ETL for insurance-db.")
     parser.add_argument("--data-dir", default="data/raw", help="Source CSV directory")
     parser.add_argument("--run-type", default="INCREMENTAL", choices=["FULL", "INCREMENTAL"], help="Batch run type")
     args = parser.parse_args()

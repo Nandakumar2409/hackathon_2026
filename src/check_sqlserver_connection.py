@@ -19,8 +19,8 @@ def build_engine(conn_str: str):
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check SQL Server connection and basic readiness.")
-    parser.add_argument("--server", default="localhost", help="Expected server name fragment.")
-    parser.add_argument("--database", default="INSURANCE_ODS_DB", help="Expected database name.")
+    parser.add_argument("--server", default="logic-server-681700.database.windows.net", help="Expected server name fragment.")
+    parser.add_argument("--database", default="insurance-db", help="Expected database name.")
     parser.add_argument("--timeout", type=int, default=10, help="Connection timeout in seconds.")
     parser.add_argument(
         "--check-write",
@@ -32,9 +32,11 @@ def main() -> int:
     conn_str = os.getenv(
         "MSSQL_ODBC_CONN",
         "DRIVER={ODBC Driver 17 for SQL Server};"
-        "SERVER=localhost;"
-        "DATABASE=INSURANCE_ODS_DB;"
-        "Trusted_Connection=yes;"
+        "SERVER=logic-server-681700.database.windows.net;"
+        "DATABASE=insurance-db;"
+        "UID=kamaleshwaran_kandhasamy;"
+        "PWD=Curdrice@681700;"
+        "Encrypt=yes;"
         "TrustServerCertificate=yes;",
     )
 
@@ -86,7 +88,18 @@ def main() -> int:
         elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
         result["latency_ms"] = elapsed_ms
 
-        server_ok = args.server.lower() in (result["actual_server"] or "").lower()
+        expected_server = (args.server or "").lower()
+        actual_server = (result["actual_server"] or "").lower()
+
+        # Azure SQL often returns a short host name from @@SERVERNAME.
+        expected_server_base = expected_server.split(",")[0].split(".")[0]
+        actual_server_base = actual_server.split(",")[0].split(".")[0]
+
+        server_ok = (
+            expected_server in actual_server
+            or actual_server in expected_server
+            or expected_server_base == actual_server_base
+        )
         db_ok = (result["actual_database"] or "").lower() == args.database.lower()
 
         if server_ok and db_ok and (result["write_check"] in (None, "PASSED")):

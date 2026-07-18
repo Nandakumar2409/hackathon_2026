@@ -70,7 +70,7 @@ Run these checks before FULL or INCREMENTAL execution.
 - Confirm database access and write check using src/check_sqlserver_connection.py
 
 4. Database readiness
-- Confirm INSURANCE_ODS_DB exists
+- Confirm insurance-db exists
 - Confirm required dbo, etl, and stg tables exist
 
 5. Source file readiness
@@ -242,7 +242,7 @@ If a run is partially loaded or suspicious:
 
 ### Connection check
 
-py -3.12 src/check_sqlserver_connection.py --server EPINNEWW007E --database INSURANCE_ODS_DB --check-write
+py -3.12 src/check_sqlserver_connection.py --server logic-server-681700.database.windows.net --database insurance-db --check-write
 
 ### FULL run
 
@@ -273,3 +273,26 @@ A run is accepted as healthy when all are true:
 5. Logs contain complete start/end markers and no unhandled stack traces
 
 This runbook should be used as the baseline support document for future operational runs and cross-team troubleshooting.
+
+---
+
+## 12. Reverse ETL (DB to File)
+
+This repository also supports an independent reverse ETL pipeline for reporting exports.
+
+Commands:
+
+1. Run reverse ETL export
+
+py -3.12 src/run_export_with_logs.py --run-type FULL --output-dir data/export --row-limit 10000
+
+2. Verify reverse ETL output
+
+py -3.12 src/verify_export_reporting.py --run-type FULL --output-dir data/export
+
+Outputs:
+
+1. data/export/claims_leakage_fraud_signals.csv
+2. data/export/customer360_retention.csv
+3. data/export/underwriting_portfolio_quality.csv
+4. data/export/insurance_reporting_combined.csv

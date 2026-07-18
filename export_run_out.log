@@ -1,0 +1,5 @@
+INCREMENTAL mode is enabled for interface compatibility; current implementation refreshes reporting tables in FULL mode.
+Reverse ETL export completed successfully. CSV files available at: data\export
+
+[2026-07-17T19:06:29] START INCREMENTAL REPORT_EXPORT
+[2026-07-17T19:06:54] END REPORT_EXPORT exit_code=0
