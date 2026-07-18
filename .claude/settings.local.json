@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(grep -iE \"^vite$|^react$|^react-dom$\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(d.get\\('version','?'\\)\\)\")",
+      "Bash(grep -E \"^\\(express|cors|pg|snowflake|dotenv\\)$\")",
+      "Bash(netstat -ano)",
+      "Bash(findstr \"LISTENING\")",
+      "Bash(findstr -E \"5173|5174|5175|4001|3001\")",
+      "Bash(curl -s -X POST http://localhost:4001/api/chat -H 'Content-Type: application/json' -H 'Origin: http://localhost:5173' -d '{\"message\":\"show the current tables\"}')",
+      "Bash(curl -s http://localhost:5173/)",
+      "Bash(curl -s http://localhost:5173/src/main.jsx)",
+      "Bash(curl -s -X POST http://localhost:4001/api/chat -H 'Content-Type: application/json' -H 'Origin: http://localhost:5173' -d '{\"message\":\"check for duplicates in the DIM_CUSTOMERS table\"}')",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\('answer:', d.get\\('answer',''\\)[:400] if 'answer' in d else d.get\\('error',''\\)\\)\")",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(d.get\\('answer', d.get\\('error',''\\)\\)\\)\")",
+      "Bash(npm install *)",
+      "Bash(python -c \"import sys,json; d=json.load\\(sys.stdin\\); print\\(d.get\\('answer', d.get\\('error',''\\)\\)[:600]\\)\")"
+    ]
+  }
+}

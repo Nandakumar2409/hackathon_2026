@@ -1,0 +1,10 @@
+.streamlit/secrets.toml
+.audit/
+.env
+node_modules/
+backend/.env
+frontend/.env
+dist/
+__pycache__/
+*.py[cod]
+.venv/
