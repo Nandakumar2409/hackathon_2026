@@ -87,32 +87,43 @@ async function _discover(conn) {
        ORDER BY TABLE_NAME, ORDINAL_POSITION`
     );
 
-    // Primary keys
-    const pkRows = await runQuery(
-      conn,
-      `SELECT c.TABLE_NAME, c.COLUMN_NAME
-       FROM "${db}".INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
-       JOIN "${db}".INFORMATION_SCHEMA.KEY_COLUMN_USAGE c
-         ON tc.CONSTRAINT_NAME = c.CONSTRAINT_NAME
-        AND tc.TABLE_SCHEMA    = c.TABLE_SCHEMA
-       WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
-         AND tc.TABLE_SCHEMA    = '${schemaName}'`
-    );
+    // Primary keys — KEY_COLUMN_USAGE requires OWNERSHIP/REFERENCES privilege.
+    // If the role is restricted, skip silently; the AI will fall back to name heuristics.
+    let pkRows = [];
+    try {
+      pkRows = await runQuery(
+        conn,
+        `SELECT c.TABLE_NAME, c.COLUMN_NAME
+         FROM "${db}".INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
+         JOIN "${db}".INFORMATION_SCHEMA.KEY_COLUMN_USAGE c
+           ON tc.CONSTRAINT_NAME = c.CONSTRAINT_NAME
+          AND tc.TABLE_SCHEMA    = c.TABLE_SCHEMA
+         WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
+           AND tc.TABLE_SCHEMA    = '${schemaName}'`
+      );
+    } catch (e) {
+      console.warn(`[Snowflake connector] PK discovery skipped for schema "${schemaName}" (insufficient privileges):`, e.message);
+    }
 
-    // Foreign keys
-    const fkRows = await runQuery(
-      conn,
-      `SELECT kcu.TABLE_NAME, kcu.COLUMN_NAME,
-              rcu.TABLE_NAME AS REF_TABLE, rcu.COLUMN_NAME AS REF_COLUMN
-       FROM "${db}".INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc
-       JOIN "${db}".INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
-         ON rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
-        AND rc.CONSTRAINT_SCHEMA = kcu.TABLE_SCHEMA
-       JOIN "${db}".INFORMATION_SCHEMA.KEY_COLUMN_USAGE rcu
-         ON rc.UNIQUE_CONSTRAINT_NAME = rcu.CONSTRAINT_NAME
-        AND rc.UNIQUE_CONSTRAINT_SCHEMA = rcu.TABLE_SCHEMA
-       WHERE kcu.TABLE_SCHEMA = '${schemaName}'`
-    );
+    // Foreign keys — same privilege requirement; skip gracefully if denied
+    let fkRows = [];
+    try {
+      fkRows = await runQuery(
+        conn,
+        `SELECT kcu.TABLE_NAME, kcu.COLUMN_NAME,
+                rcu.TABLE_NAME AS REF_TABLE, rcu.COLUMN_NAME AS REF_COLUMN
+         FROM "${db}".INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc
+         JOIN "${db}".INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
+           ON rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
+          AND rc.CONSTRAINT_SCHEMA = kcu.TABLE_SCHEMA
+         JOIN "${db}".INFORMATION_SCHEMA.KEY_COLUMN_USAGE rcu
+           ON rc.UNIQUE_CONSTRAINT_NAME = rcu.CONSTRAINT_NAME
+          AND rc.UNIQUE_CONSTRAINT_SCHEMA = rcu.TABLE_SCHEMA
+         WHERE kcu.TABLE_SCHEMA = '${schemaName}'`
+      );
+    } catch (e) {
+      console.warn(`[Snowflake connector] FK discovery skipped for schema "${schemaName}" (insufficient privileges):`, e.message);
+    }
 
     // Build lookup maps
     const colsByTable = {};

@@ -10,15 +10,17 @@ let pool = null;
 async function getPool() {
   if (pool) return pool;
   pool = await sql.connect({
-    server: config.mssql.host,
-    port: Number(config.mssql.port),
-    database: config.mssql.database,
-    user: config.mssql.username,
-    password: config.mssql.password,
+    server:            config.mssql.host,
+    port:              Number(config.mssql.port),
+    database:          config.mssql.database,
+    user:              config.mssql.username,
+    password:          config.mssql.password,
+    connectionTimeout: 15_000,
+    requestTimeout:    30_000,
     options: {
-      encrypt: config.mssql.encrypt,
+      encrypt:                config.mssql.encrypt,
       trustServerCertificate: config.mssql.trustServerCertificate,
-      enableArithAbort: true,
+      enableArithAbort:       true,
     },
   });
   return pool;

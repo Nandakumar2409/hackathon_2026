@@ -249,3 +249,214 @@ CREATE INDEX IF NOT EXISTS idx_tst_type              ON transformation_sql_templ
 CREATE INDEX IF NOT EXISTS idx_tst_db_type           ON transformation_sql_templates(database_type);
 CREATE INDEX IF NOT EXISTS idx_tst_usage             ON transformation_sql_templates(usage_count DESC);
 CREATE INDEX IF NOT EXISTS idx_tst_repo              ON transformation_sql_templates(repository_id);
+
+-- ── Execution Batch Tables ────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS execution_batches (
+  id                BIGSERIAL    PRIMARY KEY,
+  session_id        TEXT         NOT NULL,
+  original_prompt   TEXT,
+  uploaded_files    JSONB        NOT NULL DEFAULT '[]',
+  total_rules       INTEGER      NOT NULL DEFAULT 0,
+  unique_rules      INTEGER      NOT NULL DEFAULT 0,
+  duplicate_rules   INTEGER      NOT NULL DEFAULT 0,
+  successful_rules  INTEGER      NOT NULL DEFAULT 0,
+  failed_rules      INTEGER      NOT NULL DEFAULT 0,
+  skipped_rules     INTEGER      NOT NULL DEFAULT 0,
+  total_duration_ms BIGINT,
+  status            TEXT         NOT NULL DEFAULT 'pending',
+  created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+  completed_at      TIMESTAMPTZ
+);
+
+CREATE TABLE IF NOT EXISTS execution_rules (
+  id                  BIGSERIAL    PRIMARY KEY,
+  batch_id            BIGINT       NOT NULL REFERENCES execution_batches(id) ON DELETE CASCADE,
+  rule_description    TEXT         NOT NULL,
+  validation_type     TEXT,
+  database_name       TEXT,
+  schema_name         TEXT,
+  table_name          TEXT,
+  status              TEXT         NOT NULL DEFAULT 'pending',
+  records_validated   BIGINT,
+  failed_records      BIGINT,
+  sql_template_used   BOOLEAN      NOT NULL DEFAULT FALSE,
+  execution_time_ms   BIGINT,
+  error_message       TEXT,
+  result_data         JSONB        NOT NULL DEFAULT '{}',
+  created_at          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+-- ── Skill Definitions ─────────────────────────────────────────────────────────
+
+CREATE TABLE IF NOT EXISTS skill_definitions (
+  id                  BIGSERIAL    PRIMARY KEY,
+  skill_name          TEXT         NOT NULL UNIQUE,
+  category            TEXT         NOT NULL,
+  description         TEXT         NOT NULL,
+  workflow            TEXT,
+  supported_databases TEXT[]       NOT NULL DEFAULT '{}',
+  example_usage       TEXT,
+  version             TEXT         NOT NULL DEFAULT '1.0',
+  active_flag         BOOLEAN      NOT NULL DEFAULT TRUE,
+  created_on          TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+
+-- ── Execution + Skill Indexes ─────────────────────────────────────────────────
+CREATE INDEX IF NOT EXISTS idx_eb_session    ON execution_batches(session_id);
+CREATE INDEX IF NOT EXISTS idx_eb_status     ON execution_batches(status);
+CREATE INDEX IF NOT EXISTS idx_eb_created    ON execution_batches(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_er_batch      ON execution_rules(batch_id);
+CREATE INDEX IF NOT EXISTS idx_er_status     ON execution_rules(batch_id, status);
+CREATE INDEX IF NOT EXISTS idx_sd_category   ON skill_definitions(category);
+CREATE INDEX IF NOT EXISTS idx_sd_active     ON skill_definitions(active_flag);
+
+-- ── Skill Seed Data ───────────────────────────────────────────────────────────
+INSERT INTO skill_definitions (skill_name, category, description, workflow, supported_databases, example_usage, version) VALUES
+('Source-to-Target Reconciliation', 'Reconciliation',
+ 'Compare source and target datasets row-by-row to validate completeness and accuracy of ETL loads.',
+ '1. Receive source dataset and target dataset' || E'\n' || '2. Perform full outer join on key columns' || E'\n' || '3. Detect source orphans, target orphans, and mismatches' || E'\n' || '4. Calculate match rate and generate difference report',
+ ARRAY['snowflake','mssql','postgresql'], 'Validate FACT_SALES loaded correctly from SOURCE_SALES', '1.0'),
+
+('Record Count Validation', 'Completeness',
+ 'Assert that source and target record counts match within an acceptable tolerance.',
+ '1. Execute COUNT(*) on source' || E'\n' || '2. Execute COUNT(*) on target' || E'\n' || '3. Compare counts and calculate variance' || E'\n' || '4. Pass if within tolerance, fail otherwise',
+ ARRAY['snowflake','mssql','postgresql'], 'Verify 1,000,000 rows loaded into DIM_CUSTOMER', '1.0'),
+
+('Duplicate Validation', 'Uniqueness',
+ 'Detect duplicate keys or rows in source or target datasets.',
+ '1. Group by key columns' || E'\n' || '2. Count occurrences per group' || E'\n' || '3. Flag groups with count > 1' || E'\n' || '4. Report duplicate rate and sample rows',
+ ARRAY['snowflake','mssql','postgresql'], 'Check for duplicate CUSTOMER_ID in DIM_CUSTOMER', '1.0'),
+
+('Null Validation', 'Completeness',
+ 'Assert nullability rules on required columns to ensure no unexpected null values.',
+ '1. For each required column: COUNT(CASE WHEN col IS NULL THEN 1 END)' || E'\n' || '2. Compare null count against threshold' || E'\n' || '3. Report columns and rows with unexpected nulls',
+ ARRAY['snowflake','mssql','postgresql'], 'Verify ORDER_DATE is not null in FACT_ORDERS', '1.0'),
+
+('Primary Key Validation', 'Integrity',
+ 'Verify uniqueness and non-null constraints on primary key columns.',
+ '1. Check for NULL values in PK columns' || E'\n' || '2. Check for duplicate PK values' || E'\n' || '3. Report violations with row counts',
+ ARRAY['snowflake','mssql','postgresql'], 'Validate PRODUCT_ID is unique and non-null in DIM_PRODUCT', '1.0'),
+
+('Foreign Key Validation', 'Integrity',
+ 'Verify that foreign key values in child tables exist in parent tables.',
+ '1. LEFT JOIN child to parent on FK column' || E'\n' || '2. Identify child rows with no parent match' || E'\n' || '3. Report orphan count and sample rows',
+ ARRAY['snowflake','mssql','postgresql'], 'Validate CUSTOMER_ID in FACT_SALES references DIM_CUSTOMER', '1.0'),
+
+('Referential Integrity Validation', 'Integrity',
+ 'Cross-system referential integrity checks across multiple datasets or databases.',
+ '1. Identify all FK relationships across systems' || E'\n' || '2. For each relationship: check orphan rows' || E'\n' || '3. Aggregate violations into integrity report',
+ ARRAY['snowflake','mssql','postgresql'], 'Validate cross-database references between DWH and staging', '1.0'),
+
+('Data Type Validation', 'Conformity',
+ 'Assert that column data conforms to declared data types and format patterns.',
+ '1. For each column: attempt type cast or pattern match' || E'\n' || '2. Count rows that fail type validation' || E'\n' || '3. Report non-conforming values with sample data',
+ ARRAY['snowflake','mssql','postgresql'], 'Verify TRANSACTION_DATE follows YYYY-MM-DD format', '1.0'),
+
+('CDC Validation', 'Completeness',
+ 'Verify that change data capture records are complete, correctly sequenced, and no changes are lost.',
+ '1. Compare CDC log record count vs source change count' || E'\n' || '2. Verify LSN/timestamp sequence continuity' || E'\n' || '3. Spot-check sample changes end-to-end' || E'\n' || '4. Report missing or out-of-order events',
+ ARRAY['snowflake','mssql'], 'Validate CDC pipeline captured all updates to ORDERS table', '1.0'),
+
+('Incremental Load Validation', 'Completeness',
+ 'Confirm incremental loads contain only new and changed records without duplicates or missing data.',
+ '1. Identify watermark (last load timestamp or LSN)' || E'\n' || '2. Query source for records after watermark' || E'\n' || '3. Compare with incremental batch contents' || E'\n' || '4. Report missing, extra, or duplicate records',
+ ARRAY['snowflake','mssql','postgresql'], 'Validate daily incremental load of FACT_TRANSACTIONS', '1.0'),
+
+('Lookup Validation', 'Conformity',
+ 'Validate that lookup/reference table joins return expected values for all FK references.',
+ '1. Join fact/child table to lookup/dimension table' || E'\n' || '2. Identify unresolved (NULL) lookups' || E'\n' || '3. Report lookup failure rate and sample keys',
+ ARRAY['snowflake','mssql','postgresql'], 'Validate PRODUCT_CODE resolves in PRODUCT_LOOKUP table', '1.0'),
+
+('Aggregation Validation', 'Accuracy',
+ 'Assert that SUM, COUNT, and AVG aggregations match expected or pre-computed results.',
+ '1. Execute aggregation SQL on source' || E'\n' || '2. Execute same aggregation on target' || E'\n' || '3. Compare results within tolerance' || E'\n' || '4. Report variance amounts and percentages',
+ ARRAY['snowflake','mssql','postgresql'], 'Verify total revenue in FACT_SALES matches source system', '1.0'),
+
+('DDL Validation', 'Structure',
+ 'Compare actual DDL against expected DDL from the transformation repository.',
+ '1. Retrieve expected DDL from Transformation Repository' || E'\n' || '2. Retrieve actual DDL from Metadata Repository' || E'\n' || '3. Diff column names, types, constraints' || E'\n' || '4. Report structural deviations',
+ ARRAY['snowflake','mssql','postgresql'], 'Validate FACT_SALES table DDL matches design document', '1.0'),
+
+('Schema Validation', 'Structure',
+ 'Full schema comparison including data types, lengths, precision, scale, nullability, and constraints.',
+ '1. Retrieve expected schema from Transformation Repository' || E'\n' || '2. Retrieve actual schema from Metadata Repository' || E'\n' || '3. Compare all attributes: name, type, length, precision, scale, nullable, PK, FK, unique, default' || E'\n' || '4. Generate detailed comparison report with pass/fail per column',
+ ARRAY['snowflake','mssql','postgresql'], 'Validate DIM_CUSTOMER schema matches target design', '1.0'),
+
+('Table Structure Validation', 'Structure',
+ 'Validate column presence, order, and data type compatibility between source and target.',
+ '1. List source columns with ordinal positions' || E'\n' || '2. List target columns with ordinal positions' || E'\n' || '3. Check for missing, extra, or reordered columns' || E'\n' || '4. Check data type compatibility for each matched column',
+ ARRAY['snowflake','mssql','postgresql'], 'Validate staging and production table structures match', '1.0'),
+
+('Transformation Validation', 'Accuracy',
+ 'Verify that column-level transformation logic produces the correct output values.',
+ '1. Retrieve transformation logic from Transformation Repository' || E'\n' || '2. Apply transformation to source data sample' || E'\n' || '3. Compare computed values with target values' || E'\n' || '4. Report transformation error rate and sample deviations',
+ ARRAY['snowflake','mssql','postgresql'], 'Validate FULL_NAME = FIRST_NAME || LAST_NAME in DIM_CUSTOMER', '1.0')
+
+ON CONFLICT (skill_name) DO NOTHING;
+
+-- ── Conversation History ──────────────────────────────────────────────────────
+-- Persisted conversation threads (replaces the in-memory Map in chat.controller).
+-- session_id is the anonymous browser UUID stored in localStorage.
+
+CREATE TABLE IF NOT EXISTS conversations (
+  id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+  session_id  TEXT         NOT NULL,
+  title       TEXT         NOT NULL DEFAULT 'New Conversation',
+  created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_conversations_session ON conversations(session_id);
+CREATE INDEX IF NOT EXISTS idx_conversations_updated ON conversations(updated_at DESC);
+
+-- ── Conversation Messages ─────────────────────────────────────────────────────
+-- Every user and assistant turn, with full execution metadata on assistant rows.
+
+CREATE TABLE IF NOT EXISTS conversation_messages (
+  id                        BIGSERIAL    PRIMARY KEY,
+  conversation_id           UUID         NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  role                      TEXT         NOT NULL CHECK (role IN ('user', 'assistant')),
+  content                   TEXT         NOT NULL,
+  -- Execution metadata (assistant messages only)
+  from_cache                BOOLEAN,
+  cache_hit                 BOOLEAN,
+  validation_type           TEXT,
+  sql_used                  TEXT,
+  template_id               BIGINT       REFERENCES validation_sql_templates(id),
+  execution_time_ms         INTEGER,
+  prompt_stored             BOOLEAN,
+  metadata_lookup_performed BOOLEAN,
+  similar_prompt_found      BOOLEAN,
+  new_template_created      BOOLEAN,
+  tool_calls                JSONB,
+  token_usage               JSONB,
+  created_at                TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_conv_messages_conv ON conversation_messages(conversation_id);
+
+-- ── Prompt Repository ─────────────────────────────────────────────────────────
+-- Every user prompt with full metadata for auditability and cache analysis.
+
+CREATE TABLE IF NOT EXISTS prompt_repository (
+  id                BIGSERIAL    PRIMARY KEY,
+  conversation_id   UUID         REFERENCES conversations(id),
+  session_id        TEXT         NOT NULL,
+  original_prompt   TEXT         NOT NULL,
+  normalized_prompt TEXT,
+  intent            TEXT,
+  validation_type   TEXT,
+  db_type           TEXT,
+  generated_sql     TEXT,
+  reused_sql        BOOLEAN      NOT NULL DEFAULT FALSE,
+  cache_hit         BOOLEAN      NOT NULL DEFAULT FALSE,
+  template_id       BIGINT       REFERENCES validation_sql_templates(id),
+  execution_result  JSONB,
+  embedding         float4[],
+  created_at        TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_prompt_repo_session  ON prompt_repository(session_id);
+CREATE INDEX IF NOT EXISTS idx_prompt_repo_conv     ON prompt_repository(conversation_id);
+CREATE INDEX IF NOT EXISTS idx_prompt_repo_type     ON prompt_repository(validation_type);
+CREATE INDEX IF NOT EXISTS idx_prompt_repo_created  ON prompt_repository(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_prompt_repo_db_type  ON prompt_repository(db_type);
+CREATE INDEX IF NOT EXISTS idx_prompt_repo_sql_present ON prompt_repository(db_type) WHERE generated_sql IS NOT NULL;

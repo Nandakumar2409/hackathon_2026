@@ -22,6 +22,7 @@ import * as repo   from "../repositories/github.repository.js";
 import { parseSql }    from "../parsers/sql-parser.js";
 import { parsePython } from "../parsers/python-parser.js";
 import { parseDbtModel, parseDbtYaml } from "../parsers/dbt-parser.js";
+import * as activityLog from "./activity-log.service.js";
 
 // ── File type detection ───────────────────────────────────────────────────────
 
@@ -102,7 +103,7 @@ const anthropic = new Anthropic({
   ...(config.anthropicBaseUrl && { baseURL: config.anthropicBaseUrl }),
 });
 
-async function llmParseFile(content, filePath, fileType) {
+export async function llmParseFile(content, filePath, fileType) {
   const truncated = content.slice(0, 8000); // stay within context budget
 
   const prompt = [
@@ -203,11 +204,13 @@ export async function scanRepository(repositoryId) {
   try {
     // 1 — Fetch file tree
     console.log(`GitHub scan starting: ${owner}/${repoName}@${branch}`);
+    activityLog.log("repo", `Connecting to GitHub repository ${owner}/${repoName}`, { owner, repo: repoName, branch }, 5);
     const tree = await github.getRepoTree(owner, repoName, branch, pat);
     const files = tree.filter((item) => isSupportedFile(item.path));
 
     await repo.updateRepositoryStatus(repositoryId, "scanning", "connected");
     await repo.updateRepositoryProgress(repositoryId, { phase: "scanning", processed: 0, total: files.length });
+    activityLog.log("repo", `Found ${files.length} supported file(s) in repository`, { total: files.length }, 10);
 
     const fileTypesSeen = [];
     const activePaths   = [];
@@ -219,6 +222,8 @@ export async function scanRepository(repositoryId) {
       const fileType = detectFileType(item.path);
       fileTypesSeen.push(fileType);
       activePaths.push(item.path);
+      const pct = Math.round(10 + (i / files.length) * 80);
+      activityLog.log("repo", `Scanning ${path.basename(item.path)} (${fileType})`, { file: item.path, type: fileType }, pct);
 
       // Fetch content
       const content = await github.getFileContent(owner, repoName, item.path, branch, pat);
@@ -322,8 +327,12 @@ export async function scanRepository(repositoryId) {
       adfPipelines: counts.adfPipelines,
     });
 
+    activityLog.log("success", `Repository scan complete — ${counts.total} file(s) scanned, ${counts.mappingFiles} with mappings`, { ...counts }, 100);
+    activityLog.completeRun({ files: counts.total, mappings: counts.mappingFiles, sql: counts.sqlFiles, python: counts.pythonFiles, dbt: counts.dbtModels });
     console.log(`GitHub scan complete: ${owner}/${repoName} — ${counts.total} files, ${counts.mappingFiles} with mappings`);
   } catch (err) {
+    activityLog.log("error", `Repository scan failed: ${err.message}`);
+    activityLog.failRun(err, "Check the GitHub PAT has repo read access and the branch name is correct.");
     console.error(`GitHub scan failed [${repositoryId}]: ${err.message}`);
     await repo.updateRepositoryStatus(repositoryId, "failed", "failed");
     throw err;

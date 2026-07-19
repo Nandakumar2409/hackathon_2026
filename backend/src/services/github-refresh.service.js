@@ -17,10 +17,11 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import * as github from "../connectors/github.connector.js";
 import * as repo   from "../repositories/github.repository.js";
-import { isSupportedFile, detectFileType } from "./github-scanner.service.js";
+import { isSupportedFile, detectFileType, llmParseFile } from "./github-scanner.service.js";
 import { parseSql }    from "../parsers/sql-parser.js";
 import { parsePython } from "../parsers/python-parser.js";
 import { parseDbtModel, parseDbtYaml } from "../parsers/dbt-parser.js";
+import * as activityLog from "./activity-log.service.js";
 
 function sha256(content) {
   return createHash("sha256").update(content, "utf-8").digest("hex");
@@ -35,6 +36,10 @@ async function parseFile(content, filePath, fileType) {
     }
     if (fileType === "python" || fileType === "spark") {
       return { results: parsePython(content, filePath), method: "python_parser" };
+    }
+    if (["csv","json","xml","excel","adf"].includes(fileType)) {
+      const llmResults = await llmParseFile(content, filePath, fileType);
+      return { results: llmResults, method: "llm" };
     }
     return { results: [], method: "skipped" };
   } catch (err) {
@@ -81,8 +86,10 @@ export async function refreshRepository(repositoryId) {
   await repo.updateRepositoryProgress(repositoryId, { phase: "fetching", processed: 0, total: 0, newFiles: 0, modifiedFiles: 0, deletedFiles: 0 });
 
   try {
+    activityLog.log("repo", `Starting incremental refresh for ${owner}/${repoName}`, { owner, repo: repoName, branch }, 5);
     const tree  = await github.getRepoTree(owner, repoName, branch, pat);
     const files = tree.filter((item) => isSupportedFile(item.path));
+    activityLog.log("repo", `Comparing ${files.length} file(s) against cached hashes`, { total: files.length }, 10);
 
     const activePaths = [];
     let newFiles = 0, modifiedFiles = 0;
@@ -110,6 +117,8 @@ export async function refreshRepository(repositoryId) {
 
       if (isNew)      newFiles++;
       if (isModified) modifiedFiles++;
+      const pct = Math.round(10 + (i / files.length) * 75);
+      activityLog.log("repo", `${isNew ? "New" : "Modified"}: ${path.basename(item.path)}`, { file: item.path, type: fileType }, pct);
 
       // Commit info (best-effort)
       let commitInfo = null;
@@ -154,9 +163,13 @@ export async function refreshRepository(repositoryId) {
     await repo.updateRepositoryAfterRefresh(repositoryId, new Date());
     await repo.updateRepositoryStatus(repositoryId, "idle", "connected");
 
+    activityLog.log("success", `Refresh complete — ${newFiles} new, ${modifiedFiles} modified, ${deletedCount} deleted`, { newFiles, modifiedFiles, deletedFiles: deletedCount }, 100);
+    activityLog.completeRun({ newFiles, modifiedFiles, deletedFiles: deletedCount });
     console.log(`GitHub refresh complete: ${owner}/${repoName} — new=${newFiles} modified=${modifiedFiles} deleted=${deletedCount}`);
     return { newFiles, modifiedFiles, deletedFiles: deletedCount };
   } catch (err) {
+    activityLog.log("error", `Refresh failed: ${err.message}`);
+    activityLog.failRun(err, "Check the GitHub PAT has repo read access and try again.");
     console.error(`GitHub refresh failed [${repositoryId}]: ${err.message}`);
     await repo.updateRepositoryStatus(repositoryId, "failed");
     throw err;

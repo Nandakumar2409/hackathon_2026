@@ -1,6 +1,7 @@
 import "dotenv/config";
 
-const required = ["ANTHROPIC_API_KEY"];
+// CodeMie uses ANTHROPIC_AUTH_TOKEN (Bearer) not ANTHROPIC_API_KEY (x-api-key).
+const required = [];
 
 export function missingConfiguration() {
   return required.filter((name) => !process.env[name]);
@@ -9,9 +10,11 @@ export function missingConfiguration() {
 export const config = {
   port: Number(process.env.PORT || 3001),
   frontendOrigin: process.env.FRONTEND_ORIGIN || "http://localhost:5173",
-  anthropicApiKey: process.env.ANTHROPIC_API_KEY,
-  anthropicBaseUrl: process.env.ANTHROPIC_BASE_URL,
-  anthropicModel: process.env.ANTHROPIC_MODEL || "claude-sonnet-4-20250514",
+  anthropicAuthToken: process.env.ANTHROPIC_AUTH_TOKEN,
+  anthropicApiKey:    process.env.ANTHROPIC_API_KEY,
+  // Getter — always reads the live env var so proxy auto-detection updates are visible.
+  get anthropicBaseUrl() { return process.env.ANTHROPIC_BASE_URL; },
+  anthropicModel:   process.env.ANTHROPIC_MODEL || "claude-sonnet-4-6",
   databaseUrl: process.env.DATABASE_URL,
   snowflake: {
     account: process.env.SNOWFLAKE_ACCOUNT,
@@ -37,5 +40,10 @@ export const config = {
     defaultBranch: process.env.GITHUB_DEFAULT_BRANCH || "main",
     apiBaseUrl:    process.env.GITHUB_API_BASE_URL   || "https://api.github.com",
     maxFileSizeKb: Number(process.env.GITHUB_MAX_FILE_SIZE_KB || 500),
+  },
+  sharepoint: {
+    tenantId:     process.env.SHAREPOINT_TENANT_ID,
+    clientId:     process.env.SHAREPOINT_CLIENT_ID,
+    clientSecret: process.env.SHAREPOINT_CLIENT_SECRET,
   },
 };

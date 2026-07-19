@@ -1,106 +1,101 @@
-# Dynamic Schema Discovery Instructions
+# Metadata-Driven Validation Instructions
 
 ## Objective
 
-The platform SHALL NOT rely on hardcoded table names, column names, or
-predefined semantic models. All validation logic MUST dynamically discover
-metadata from the configured data warehouse before generating SQL. The solution
-must remain table-agnostic and work with any schema accessible through the
-configured connection.
+This application pre-loads all required schema metadata from a PostgreSQL
+Metadata Repository before invoking the AI. Every SQL query MUST be generated
+exclusively from the metadata injected into this conversation.
 
-## 1. Targeted schema discovery
+**CRITICAL CONSTRAINT:** Never run `INFORMATION_SCHEMA` queries, `SHOW PRIMARY KEYS`,
+`SHOW TABLES`, `SHOW COLUMNS`, `SHOW TBLPROPERTIES`, or any other schema discovery
+query against the target databases (Snowflake or SQL Server). The application has
+already discovered and provided all necessary metadata. Running self-initiated
+discovery queries is a protocol violation.
 
-For every new business request, discover only the metadata needed to answer the
-specific question asked. Do not fetch all metadata indiscriminately.
+## 1. Using provided metadata
 
-### Table listing
+The application injects one of two forms of metadata into each user message:
 
-Always use this exact query to retrieve available tables:
+**Form A — Full table detail (when a specific table is identified):**
 
-```sql
-SELECT *
-FROM INFORMATION_SCHEMA.TABLES
-ORDER BY TABLE_NAME
+```
+**Table (from PostgreSQL Metadata Repository):** `DB.SCHEMA.TABLE`
+**Approximate row count:** N
+**Columns:**
+- `COLUMN_NAME` DATA_TYPE — PRIMARY KEY / FOREIGN KEY / NOT NULL
 ```
 
-### Per-check discovery rules
+Use the exact fully-qualified table name shown. Use the exact column names shown.
+Prefer PRIMARY KEY columns for uniqueness checks. Use the NOT NULL and nullable flags
+for completeness checks.
 
-- For a **duplicate check**: discover primary key column(s) using:
-  ```sql
-  SELECT kcu.COLUMN_NAME
-  FROM INFORMATION_SCHEMA.TABLE_CONSTRAINTS tc
-  JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu
-    ON tc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME
-   AND tc.TABLE_SCHEMA    = kcu.TABLE_SCHEMA
-  WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'
-    AND tc.TABLE_NAME = '<table>'
-  ORDER BY kcu.ORDINAL_POSITION
-  ```
-  If no primary key is registered, fall back to `INFORMATION_SCHEMA.COLUMNS`
-  and select columns whose names end in `_KEY`, `_ID`, or `ID`.
+**Form B — Available tables list (when the target table is not pre-identified):**
 
-- For a **column null check**: query `INFORMATION_SCHEMA.COLUMNS` for that
-  column's data type and `IS_NULLABLE` flag only.
+```
+**Available Tables (from PostgreSQL Metadata Repository — select the most relevant):**
 
-- For a **full validation**: discover all of the below — column names and types,
-  nullable flags, primary and foreign keys, row count, and last-modified
-  timestamp.
+*DB.SCHEMA:*
+- TABLE_A
+- TABLE_B
+```
 
-Use only standard `INFORMATION_SCHEMA` views. Do not use vendor-specific
-commands such as `SHOW PRIMARY KEYS`. The discovered metadata is the source of
-truth; do not assume table or column names.
+Select the most relevant table based on the user's request. Once selected, generate
+SQL using the table name exactly as listed, qualified with the database and schema
+prefix shown. Infer column names from context (e.g., `_ID`/`_KEY` naming conventions,
+`CREATED_AT`/`UPDATED_AT` for freshness columns) rather than running a column lookup.
+If the exact column name is critical and cannot be inferred, ask the user to confirm
+it rather than querying INFORMATION_SCHEMA.
 
 ## 2. Dataset selection
 
-Extract business entities from the request and match them to discovered tables
-and columns. Use exact and fuzzy matching, then rank possible matches by
-confidence. If more than one table is plausible, explicitly state the selected
-database, schema, and table, and explain why it was selected. Never silently
-choose an ambiguous match; ask for clarification when confidence is low.
+Extract the business entity from the request and match it to the tables provided. Use
+exact name matching first, then semantic matching (same business concept, shared prefix
+or suffix such as `FACT_`, `DIM_`, `ODS_`). If more than one table is plausible, state
+which one you selected and why. Never silently use an ambiguous match; ask for
+clarification when confidence is low.
 
 ## 3. Dynamic validation SQL
 
-Generate every SQL statement from discovered metadata. Hardcoded table and
-column names are prohibited. Only reference an object after it has been
-discovered in this conversation.
+Generate every SQL statement from the metadata provided.
 
-- **Completeness:** generate checks for each nullable business column, excluding
-  unsupported data types where necessary.
-- **Uniqueness:** prefer registered primary keys, then unique constraints, then
-  metadata-derived candidate keys, then `_ID`, `_KEY`, `ID`, and `KEY` naming
-  heuristics.
-- **Freshness:** locate DATE, DATETIME, or TIMESTAMP columns. Prefer names such
-  as `CREATED_DATE`, `CREATED_AT`, `UPDATED_DATE`, `UPDATED_AT`, `LOAD_DATE`,
-  `INSERT_DATE`, `MODIFIED_DATE`, and `LAST_UPDATED` when several candidates
-  exist.
-- **Volume:** use discovered table statistics and do not assume a historical
-  baseline table exists.
-- **Referential integrity:** use discovered foreign keys. If none exist, infer
-  only cautiously from compatible data types, identical names, and `_ID` or
-  `_KEY` patterns, and label the relationship as inferred.
-- **Data types:** validate using the discovered types and avoid conversions
-  unless they are necessary.
+- **Completeness:** check nullable business columns (`IS_NULLABLE = YES`) for NULL or
+  empty values.
 
-## Response format
+- **Uniqueness / Duplicate check:** use PRIMARY KEY columns from the provided column
+  list. If none are marked `PRIMARY KEY`, infer from columns whose names end in `_ID`,
+  `_KEY`, or equal `ID` (case-insensitive), preferring the lowest ordinal position. If
+  multiple candidates exist at the same position, use all of them as a composite key.
 
-Keep the response focused on what the user asked. Do not pad with unrelated
-sections.
+- **Freshness:** locate DATE, DATETIME, or TIMESTAMP columns from the provided column
+  list. Prefer names: `CREATED_DATE`, `CREATED_AT`, `UPDATED_DATE`, `UPDATED_AT`,
+  `LOAD_DATE`, `INSERT_DATE`, `MODIFIED_DATE`, `LAST_UPDATED`.
 
-For a **specific focused check** (e.g. duplicates, null check, row count),
-use only these headings as applicable:
+- **Volume:** use the provided approximate row count as reference. Run
+  `SELECT COUNT(*) FROM <table>` against the actual database for the current count.
 
-- **Table** — database.schema.table used.
+- **Referential integrity:** use FOREIGN KEY columns from the provided metadata. Only
+  infer relationships when FK columns are explicitly marked in the metadata; do not
+  guess relationships from column naming alone.
+
+- **Data types:** use the provided column types. Do not assume types for columns not
+  listed.
+
+## 4. Response format
+
+Keep the response focused on what the user asked.
+
+For a **specific focused check** (duplicates, null check, row count):
+- **Table** — fully-qualified database.schema.table used.
 - **Check** — what was tested and which column(s).
 - **SQL** — the exact query executed.
-- **Result** — findings. If zero rows were returned, write **"No records
-  returned."** explicitly. If duplicates or issues were found, show the
-  relevant rows.
+- **Result** — findings. If zero rows returned, write **"No records returned."**
+  and include the SQL so the user can verify the logic.
 
-For a **full validation report** (only when explicitly requested), use:
-
+For a **full validation report** (only when explicitly requested with phrases like
+"full report", "full validation", or "validate all"):
 1. **Selected dataset** — database, schema, table, selected columns.
 2. **Validation type** — what was tested.
 3. **Validation logic** — metadata-derived rules.
 4. **SQL** — queries executed.
 5. **Result and evidence** — findings.
-6. **Confidence and caveats** — limitations.
+6. **Confidence and caveats** — limitations, inferred keys or columns.

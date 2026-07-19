@@ -8,6 +8,18 @@
 
 const RULES = [
   {
+    type: "DDL Check",
+    patterns: [
+      /\bddl\s+(?:check|validat|test|verify)/i,
+      /validat(?:e|ing)\s+ddl/i,
+      /\bddl\b/i,
+      /schema\s+(?:check|validat|verify)/i,
+      /table\s+structure\s+(?:check|validat)/i,
+      /column\s+structure\s+(?:check|validat)/i,
+      /structure\s+validat/i,
+    ],
+  },
+  {
     type: "Duplicate Check",
     patterns: [
       /duplic(?:ate|ated|ation)?/i,

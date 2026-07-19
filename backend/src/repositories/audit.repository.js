@@ -1,19 +1,13 @@
-import pg from "pg";
-import { config } from "../config/env.js";
+import { readFileSync } from "fs";
+import { fileURLToPath } from "url";
+import { dirname, join } from "path";
+import { pool } from "./db.js";
 
-const pool = new pg.Pool({ connectionString: config.databaseUrl });
+const _schemaPath = join(dirname(fileURLToPath(import.meta.url)), "../../../init_schema.sql");
 
 export async function initialiseAuditStore() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS data_quality_audit (
-      id BIGSERIAL PRIMARY KEY,
-      session_id TEXT NOT NULL,
-      question TEXT NOT NULL,
-      assistant_response TEXT NOT NULL,
-      tool_calls JSONB NOT NULL DEFAULT '[]'::jsonb,
-      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
-    )
-  `);
+  const sql = readFileSync(_schemaPath, "utf8");
+  await pool.query(sql);
 }
 
 export async function writeAudit({ sessionId, question, answer, toolCalls }) {

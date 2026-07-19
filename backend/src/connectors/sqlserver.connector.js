@@ -82,28 +82,38 @@ async function _discover(pool) {
      WHERE tc.CONSTRAINT_TYPE = 'PRIMARY KEY'`
   );
 
-  // Foreign keys
-  const fkRows = await query(pool,
-    `SELECT
-       OBJECT_SCHEMA_NAME(fk.parent_object_id)     AS child_schema,
-       OBJECT_NAME(fk.parent_object_id)             AS child_table,
-       COL_NAME(fkc.parent_object_id, fkc.parent_column_id)     AS child_column,
-       OBJECT_SCHEMA_NAME(fk.referenced_object_id) AS parent_schema,
-       OBJECT_NAME(fk.referenced_object_id)         AS parent_table,
-       COL_NAME(fkc.referenced_object_id, fkc.referenced_column_id) AS parent_column
-     FROM sys.foreign_keys fk
-     JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id`
-  );
+  // Foreign keys — requires VIEW DEFINITION; skip gracefully if denied
+  let fkRows = [];
+  try {
+    fkRows = await query(pool,
+      `SELECT
+         OBJECT_SCHEMA_NAME(fk.parent_object_id)     AS child_schema,
+         OBJECT_NAME(fk.parent_object_id)             AS child_table,
+         COL_NAME(fkc.parent_object_id, fkc.parent_column_id)     AS child_column,
+         OBJECT_SCHEMA_NAME(fk.referenced_object_id) AS parent_schema,
+         OBJECT_NAME(fk.referenced_object_id)         AS parent_table,
+         COL_NAME(fkc.referenced_object_id, fkc.referenced_column_id) AS parent_column
+       FROM sys.foreign_keys fk
+       JOIN sys.foreign_key_columns fkc ON fk.object_id = fkc.constraint_object_id`
+    );
+  } catch (e) {
+    console.warn("[SQL Server connector] FK discovery skipped (insufficient permissions):", e.message);
+  }
 
-  // Row counts via sys.partitions (no SELECT * scans)
-  const rowCountRows = await query(pool,
-    `SELECT s.name AS schema_name, t.name AS table_name, SUM(p.rows) AS row_count
-     FROM sys.tables t
-     JOIN sys.schemas s ON t.schema_id = s.schema_id
-     JOIN sys.partitions p ON t.object_id = p.object_id
-     WHERE p.index_id IN (0, 1)
-     GROUP BY s.name, t.name`
-  );
+  // Row counts via sys.partitions — requires db_datareader or higher; skip if denied
+  let rowCountRows = [];
+  try {
+    rowCountRows = await query(pool,
+      `SELECT s.name AS schema_name, t.name AS table_name, SUM(p.rows) AS row_count
+       FROM sys.tables t
+       JOIN sys.schemas s ON t.schema_id = s.schema_id
+       JOIN sys.partitions p ON t.object_id = p.object_id
+       WHERE p.index_id IN (0, 1)
+       GROUP BY s.name, t.name`
+    );
+  } catch (e) {
+    console.warn("[SQL Server connector] Row count discovery skipped (insufficient permissions):", e.message);
+  }
 
   // Build lookup maps
   const colsByKey   = {};

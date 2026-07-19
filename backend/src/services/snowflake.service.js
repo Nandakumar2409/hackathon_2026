@@ -41,6 +41,8 @@ function destroy(connection) {
   return new Promise((resolve) => connection.destroy(() => resolve()));
 }
 
+const CONNECT_TIMEOUT_MS = 30_000;
+
 export async function executeReadOnlyQuery(sql) {
   let safeSql;
   try {
@@ -48,9 +50,16 @@ export async function executeReadOnlyQuery(sql) {
   } catch (error) {
     return { ok: false, error: error.message, durationMs: 0 };
   }
-  const connection = await connect();
+
   const startedAt = Date.now();
+  let connection;
   try {
+    connection = await Promise.race([
+      connect(),
+      new Promise((_, reject) =>
+        setTimeout(() => reject(new Error("Snowflake connection timed out (30 s)")), CONNECT_TIMEOUT_MS)
+      ),
+    ]);
     const result = await execute(connection, safeSql);
     return {
       ok: true,
@@ -58,11 +67,11 @@ export async function executeReadOnlyQuery(sql) {
       warehouse: config.snowflake.warehouse,
       rowsReturned: result.rows.length,
       rowLimit: MAX_ROWS,
-      durationMs: Date.now() - startedAt
+      durationMs: Date.now() - startedAt,
     };
   } catch (error) {
     return { ok: false, error: error.message, durationMs: Date.now() - startedAt };
   } finally {
-    await destroy(connection);
+    if (connection) await destroy(connection).catch(() => {});
   }
 }

@@ -70,7 +70,8 @@ export function applyReplacements(parameterizedSql, params) {
 export function paramsFromMetadata(tableRow, columns = []) {
   const pkCols = columns.filter((c) => c.primary_key).map((c) => c.column_name);
   const fkCols = columns.filter((c) => c.foreign_key).map((c) => c.column_name);
-  const firstCol = columns.sort((a, b) => a.ordinal_position - b.ordinal_position)[0];
+  // Use a copy so the caller's array is not mutated by sort()
+  const firstCol = [...columns].sort((a, b) => a.ordinal_position - b.ordinal_position)[0];
 
   return buildReplacementParams({
     database:   tableRow.database_name,

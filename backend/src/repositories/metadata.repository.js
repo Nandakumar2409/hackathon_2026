@@ -1,7 +1,4 @@
-import pg from "pg";
-import { config } from "../config/env.js";
-
-const pool = new pg.Pool({ connectionString: config.databaseUrl });
+import { pool } from "./db.js";
 
 // ── Data Sources ─────────────────────────────────────────────────────────────
 

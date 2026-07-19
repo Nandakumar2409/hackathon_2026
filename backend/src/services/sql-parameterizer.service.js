@@ -3,12 +3,16 @@
  * form using {{PLACEHOLDER}} tokens.  Used after an LLM generates SQL so the
  * template can be reused for different tables/columns without another LLM call.
  *
- * Strategy
- * --------
- * 1. Replace fully-qualified table references  (db.schema.table → {{DATABASE}}.{{SCHEMA}}.{{TABLE}})
- * 2. Replace two-part references               (schema.table   → {{SCHEMA}}.{{TABLE}})
- * 3. Replace bare table names                  (table           → {{TABLE}})
- * 4. Replace key column names based on metadata and validation type
+ * Strategy (in order — first match wins at each level):
+ *  1. Replace three-part references  db.schema.table → {{DATABASE}}.{{SCHEMA}}.{{TABLE}}
+ *  2. Replace two-part references    schema.table    → {{SCHEMA}}.{{TABLE}}
+ *  3. Wildcard qualified catch-all   ?.?.table or ?.table  (handles case/name mismatch)
+ *  4. Replace bare table name        table           → {{TABLE}}
+ *  5. Replace key column names based on metadata and validation type
+ *
+ * Steps 1-4 are case-insensitive. Steps 1-2 require caller to supply the
+ * database/schema that appear in the SQL (extract from the SQL itself, not from
+ * config defaults which may differ in case or value).
  */
 
 function esc(str) {
@@ -19,6 +23,7 @@ function stripQuotes(name) {
   return String(name).replace(/["'`[\]]/g, "").trim();
 }
 
+/** Quoted variants of a three-part reference. */
 function variantsOf(db, schema, table) {
   const d = stripQuotes(db);
   const s = stripQuotes(schema);
@@ -31,6 +36,7 @@ function variantsOf(db, schema, table) {
   ];
 }
 
+/** Quoted variants of a two-part reference. */
 function twoPartVariants(schema, table) {
   const s = stripQuotes(schema);
   const t = stripQuotes(table);
@@ -61,40 +67,58 @@ function replaceColumn(sql, columnName, placeholder) {
  *
  * @param {string} sql             - original SQL to parameterize
  * @param {object} opts
- * @param {string} opts.databaseName
- * @param {string} opts.schemaName
- * @param {string} opts.tableName
- * @param {Array}  opts.columns    - metadata_columns rows (with primary_key / foreign_key flags)
+ * @param {string} opts.databaseName - actual database name used in the SQL (not just config default)
+ * @param {string} opts.schemaName   - actual schema name used in the SQL (not just config default)
+ * @param {string} opts.tableName    - bare table name (no qualifiers)
+ * @param {Array}  opts.columns      - metadata_columns rows (with primary_key / foreign_key flags)
  * @param {string} opts.validationType
  */
 export function parameterizeSql(sql, { databaseName, schemaName, tableName, columns = [], validationType = "" } = {}) {
-  if (!sql) return sql;
+  if (!sql || !tableName) return sql;
   let p = sql;
+  const t = esc(stripQuotes(tableName));
 
-  // 1. Full three-part reference
-  if (databaseName && schemaName && tableName) {
+  // ── Steps 1 & 2: exact qualified replacement (case-insensitive) ──────────────
+
+  if (databaseName && schemaName) {
     for (const v of variantsOf(databaseName, schemaName, tableName)) {
-      p = p.split(v).join("{{DATABASE}}.{{SCHEMA}}.{{TABLE}}");
+      p = p.replace(new RegExp(esc(v), "gi"), "{{DATABASE}}.{{SCHEMA}}.{{TABLE}}");
     }
   }
 
-  // 2. Two-part schema.table
-  if (schemaName && tableName) {
+  if (schemaName) {
     for (const v of twoPartVariants(schemaName, tableName)) {
-      p = p.split(v).join("{{SCHEMA}}.{{TABLE}}");
+      p = p.replace(new RegExp(esc(v), "gi"), "{{SCHEMA}}.{{TABLE}}");
     }
   }
 
-  // 3. Bare table name (word boundary, not preceded by a dot)
-  if (tableName) {
-    const bare = new RegExp(
-      `(?<![.a-zA-Z0-9_"'\`\\[])${esc(stripQuotes(tableName))}(?![a-zA-Z0-9_"'\`\\]])`,
-      "gi"
-    );
-    p = p.replace(bare, "{{TABLE}}");
-  }
+  // ── Step 3: wildcard qualified catch-all ─────────────────────────────────────
+  // Handles cases where the schema/db in the SQL don't match the supplied names
+  // (different case, different environment, etc.).
+  // Pattern: optional-quote WORD optional-quote DOT ... TABLENAME
+  // We only replace when the table name is still present as a qualified reference.
+  const qualifiedThree = new RegExp(
+    `["'\`\\[]?\\w+["'\`\\]]?\\.["'\`\\[]?\\w+["'\`\\]]?\\.["'\`\\[]?${t}["'\`\\]]?(?![a-zA-Z0-9_])`,
+    "gi"
+  );
+  p = p.replace(qualifiedThree, "{{DATABASE}}.{{SCHEMA}}.{{TABLE}}");
 
-  // 4. Column substitution based on validation type and column metadata
+  const qualifiedTwo = new RegExp(
+    `["'\`\\[]?\\w+["'\`\\]]?\\.["'\`\\[]?${t}["'\`\\]]?(?![a-zA-Z0-9_])`,
+    "gi"
+  );
+  p = p.replace(qualifiedTwo, "{{SCHEMA}}.{{TABLE}}");
+
+  // ── Step 4: bare table name ───────────────────────────────────────────────────
+  // Only matches when not preceded by a dot (prevents partial replacement inside
+  // a qualified ref that survived all prior steps — unlikely but safe).
+  const bare = new RegExp(
+    `(?<![.a-zA-Z0-9_"'\`\\[])${t}(?![a-zA-Z0-9_"'\`\\]])`,
+    "gi"
+  );
+  p = p.replace(bare, "{{TABLE}}");
+
+  // ── Step 5: column substitution ──────────────────────────────────────────────
   const lv = validationType.toLowerCase();
 
   const pkCols = columns.filter((c) => c.primary_key || c.primaryKey);
@@ -109,7 +133,6 @@ export function parameterizeSql(sql, { databaseName, schemaName, tableName, colu
       p = replaceColumn(p, col.column_name || col.columnName, "{{FOREIGN_KEY}}");
     }
   } else if (columns.length) {
-    // Replace the first (lowest ordinal) column that actually appears in the SQL
     const sorted = [...columns].sort((a, b) => (a.ordinal_position ?? 0) - (b.ordinal_position ?? 0));
     for (const col of sorted) {
       const colName = col.column_name || col.columnName;

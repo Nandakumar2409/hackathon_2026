@@ -1,0 +1,20 @@
+DROP TABLE IF EXISTS
+  prompt_repository,
+  conversation_messages,
+  conversations,
+  execution_rules,
+  execution_batches,
+  transformation_sql_templates,
+  column_transformations,
+  transformation_mappings,
+  repository_files,
+  repositories,
+  validation_sql_templates,
+  scan_history,
+  table_relationships,
+  metadata_columns,
+  metadata_tables,
+  data_sources,
+  data_quality_audit,
+  skill_definitions
+CASCADE;
