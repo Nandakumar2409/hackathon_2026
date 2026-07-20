@@ -243,7 +243,7 @@ html, body, #root {
 }
 
 /* User message */
-.msg-user { display: flex; justify-content: flex-end; margin: 0.5rem 0 1rem; }
+.msg-user { display: flex; justify-content: flex-end; align-items: flex-end; gap: 6px; margin: 0.5rem 0 1rem; }
 .msg-user > div {
   background: linear-gradient(135deg, rgba(83,211,166,0.07), rgba(129,140,248,0.07));
   border: 1px solid rgba(83,211,166,0.18);
@@ -256,6 +256,41 @@ html, body, #root {
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--text);
+}
+
+/* Retry button — shown on hover of the user message row */
+.msg-retry-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid rgba(83,211,166,0.25);
+  background: rgba(83,211,166,0.07);
+  color: var(--accent);
+  cursor: pointer;
+  font-size: 1rem;
+  line-height: 1;
+  opacity: 0;
+  transition: opacity 0.18s, background 0.18s, box-shadow 0.18s;
+  pointer-events: none;
+  margin-bottom: 2px;
+}
+.msg-user:hover .msg-retry-btn,
+.msg-user:focus-within .msg-retry-btn {
+  opacity: 1;
+  pointer-events: auto;
+}
+.msg-retry-btn:hover:not(:disabled) {
+  background: rgba(83,211,166,0.18);
+  box-shadow: 0 2px 8px rgba(83,211,166,0.3);
+}
+.msg-retry-btn:disabled {
+  opacity: 0 !important;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 
 /* Assistant message */

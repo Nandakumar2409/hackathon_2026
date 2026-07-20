@@ -46,4 +46,17 @@ export const config = {
     clientId:     process.env.SHAREPOINT_CLIENT_ID,
     clientSecret: process.env.SHAREPOINT_CLIENT_SECRET,
   },
+  // ODBC connection strings for pyodbc-based source/target reading (Source Minus Target)
+  // Per-source overrides follow the naming convention ODBC_<DB_NAME>_CONN.
+  // These are read directly from process.env by source-reader.service.js at runtime.
+  odbc: {
+    defaultConn: process.env.ODBC_DEFAULT_CONN || null,
+    targetConn:  process.env.ODBC_TARGET_CONN  || null,
+  },
+  // CDC / Incremental Load Verification settings
+  cdc: {
+    watermarkColumn:   process.env.CDC_WATERMARK_COLUMN   || null,
+    watermarkOperator: process.env.CDC_WATERMARK_OPERATOR || ">",
+    lookbackMinutes:   Number(process.env.CDC_LOOKBACK_MINUTES || 0),
+  },
 };

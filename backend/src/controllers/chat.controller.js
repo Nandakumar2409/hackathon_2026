@@ -16,6 +16,12 @@ import { getColumnsByTableId, getTables } from "../repositories/metadata.reposit
 import * as convRepo   from "../repositories/conversation.repository.js";
 import * as promptRepo from "../repositories/prompt.repository.js";
 import { runDdlCheck } from "../services/ddl-check.service.js";
+import { runSourceMinusTarget } from "../services/data-verification.service.js";
+import { runCdcVerification } from "../services/cdc-verification.service.js";
+import {
+  searchMappings,
+  getMappingDetail,
+} from "../services/transformation-metadata.service.js";
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -39,6 +45,65 @@ function buildAvailableTablesContext(tables) {
   }
   lines.push("\nDo NOT run INFORMATION_SCHEMA queries. Generate SQL using only the tables listed above.");
   return lines.join("\n");
+}
+
+/**
+ * Build a markdown context block from GitHub-scanned transformation mappings.
+ * Injected into the LLM prompt for Transformation Validation and
+ * Source vs Target verification requests.
+ */
+async function buildTransformationMappingContext(tableName) {
+  if (!tableName) return null;
+  try {
+    const mappings = await searchMappings(tableName);
+    if (!mappings.length) return null;
+
+    const lines = [
+      `**Transformation Mappings (from GitHub repository scan — ${mappings.length} mapping(s) found for \`${tableName}\`):**`,
+    ];
+
+    // Enrich up to 5 mappings with column details to stay within token budget
+    const toEnrich = mappings.slice(0, 5);
+    for (const m of toEnrich) {
+      lines.push("");
+      lines.push(
+        `*File:* \`${m.file_path || m.file_name}\`` +
+        (m.repo_name ? `  |  *Repo:* ${m.repo_name}` : "") +
+        (m.last_commit_date ? `  |  *Commit:* ${String(m.last_commit_date).slice(0, 10)}` : "")
+      );
+      lines.push(
+        `*Source:* \`${[m.source_database, m.source_schema, m.source_table].filter(Boolean).join(".")}\`` +
+        `  →  *Target:* \`${[m.target_database, m.target_schema, m.target_table].filter(Boolean).join(".")}\`` +
+        (m.transformation_type ? `  (${m.transformation_type})` : "")
+      );
+
+      // Column-level transformations
+      let detail;
+      try { detail = await getMappingDetail(m.id); } catch (_) {}
+      if (detail?.columns?.length) {
+        lines.push("*Column mappings:*");
+        for (const c of detail.columns.slice(0, 30)) {
+          const expr = c.transformation_expression ? ` → \`${c.transformation_expression}\`` : "";
+          lines.push(`  - \`${c.source_column || "?"}\` → \`${c.target_column}\`${expr}  (${c.transformation_type || "direct"})`);
+        }
+        if (detail.columns.length > 30) {
+          lines.push(`  - … and ${detail.columns.length - 30} more column(s)`);
+        }
+      }
+
+      if (m.filters)        lines.push(`*Filters:* ${m.filters}`);
+      if (m.business_rules) lines.push(`*Business rules:* ${m.business_rules}`);
+    }
+
+    if (mappings.length > 5) {
+      lines.push("", `*(${mappings.length - 5} additional mapping(s) omitted for brevity)*`);
+    }
+
+    return lines.join("\n");
+  } catch (err) {
+    console.warn("[chat] GitHub mapping context lookup failed:", err.message);
+    return null;
+  }
 }
 
 function buildMetadataContext(tableRow, columns) {
@@ -351,9 +416,176 @@ export async function chat(req, res, next) {
       }
     }
 
+    // ── Source Minus Target intercept ────────────────────────────────────────
+    // Runs a deterministic row-level comparison when the user asks to verify
+    // records in a target table against its source (source minus target).
+    // If no mapping document is found (fallbackToLlm === true), skip this block
+    // and fall through to the LLM for a best-effort SQL-based comparison.
+    if (dqValidationType === "Source Minus Target" && tableRow) {
+      let smtResult;
+      try {
+        smtResult = await runSourceMinusTarget(tableRow, dbType);
+      } catch (err) {
+        smtResult = { ok: false, answer: `**Source Minus Target error:** ${err.message}` };
+      }
+
+      // No mapping found — fall through to LLM
+      if (smtResult.fallbackToLlm) {
+        activityLog.log("db", `[SMT] No mapping found for "${tableRow.table_name}" — falling back to LLM`);
+        // continue to LLM path below
+      } else {
+        const smtAnswer = smtResult.answer;
+
+        let promptStored = false;
+        try {
+          await convRepo.addMessage({ conversationId, role: "user", content: message });
+          await convRepo.addMessage({
+            conversationId, role: "assistant", content: smtAnswer,
+            fromCache: false, cacheHit: false, validationType: "Source Minus Target",
+            sqlUsed: null, templateId: null, executionTimeMs: Date.now() - t0,
+            promptStored: true, metadataLookupPerformed,
+            similarPromptFound: false, newTemplateCreated: false,
+            toolCalls: [], tokenUsage: null,
+          });
+        } catch (dbErr) {
+          console.warn("[chat] Could not persist Source Minus Target messages:", dbErr.message);
+        }
+
+        try {
+          await promptRepo.storePrompt({
+            conversationId, sessionId,
+            originalPrompt: message, normalizedPrompt: message.toLowerCase().trim(),
+            intent: "validation", validationType: "Source Minus Target",
+            dbType, generatedSql: null,
+            reusedSql: false, cacheHit: false, templateId: null,
+            executionResult: { fromSourceMinusTarget: true },
+            embedding: messageEmbedding,
+          });
+          promptStored = true;
+        } catch (dbErr) {
+          console.warn("[chat] Could not store Source Minus Target prompt:", dbErr.message);
+        }
+
+        return res.json({
+          conversationId, sessionId,
+          answer: smtAnswer, toolCalls: [],
+          fromCache: false,
+          executionDetails: {
+            cacheHit: false, validationType: "Source Minus Target", sqlUsed: null,
+            templateId: null, executionTimeMs: Date.now() - t0,
+            metadataLookupPerformed, similarPromptFound: false,
+            newTemplateCreated: false, promptStored,
+          },
+          processingSteps: llmSteps,
+        });
+      }
+    }
+
+    // ── CDC / Incremental Load Verification intercept ─────────────────────────
+    // Runs a deterministic watermark-based incremental load check when the user
+    // asks to verify CDC or incremental records against a target table.
+    // Falls through to LLM if no mapping document is found or watermark column
+    // cannot be resolved.
+    if (dqValidationType === "CDC Validation" && tableRow) {
+      let cdcResult;
+      try {
+        cdcResult = await runCdcVerification(tableRow, dbType);
+      } catch (err) {
+        cdcResult = { ok: false, answer: `**CDC Verification error:** ${err.message}` };
+      }
+
+      // No mapping or watermark found — fall through to LLM
+      if (cdcResult.fallbackToLlm) {
+        activityLog.log("db", `[CDC] Falling back to LLM for "${tableRow.table_name}": ${cdcResult.answer}`);
+        // continue to LLM path below — GitHub mapping context will still be injected
+      } else {
+        const cdcAnswer = cdcResult.answer;
+
+        let promptStored = false;
+        try {
+          await convRepo.addMessage({ conversationId, role: "user", content: message });
+          await convRepo.addMessage({
+            conversationId, role: "assistant", content: cdcAnswer,
+            fromCache: false, cacheHit: false, validationType: "CDC Validation",
+            sqlUsed: null, templateId: null, executionTimeMs: Date.now() - t0,
+            promptStored: true, metadataLookupPerformed,
+            similarPromptFound: false, newTemplateCreated: false,
+            toolCalls: [], tokenUsage: null,
+          });
+        } catch (dbErr) {
+          console.warn("[chat] Could not persist CDC Verification messages:", dbErr.message);
+        }
+
+        try {
+          await promptRepo.storePrompt({
+            conversationId, sessionId,
+            originalPrompt: message, normalizedPrompt: message.toLowerCase().trim(),
+            intent: "validation", validationType: "CDC Validation",
+            dbType, generatedSql: null,
+            reusedSql: false, cacheHit: false, templateId: null,
+            executionResult: { fromCdcVerification: true },
+            embedding: messageEmbedding,
+          });
+          promptStored = true;
+        } catch (dbErr) {
+          console.warn("[chat] Could not store CDC Verification prompt:", dbErr.message);
+        }
+
+        return res.json({
+          conversationId, sessionId,
+          answer: cdcAnswer, toolCalls: [],
+          fromCache: false,
+          executionDetails: {
+            cacheHit: false, validationType: "CDC Validation", sqlUsed: null,
+            templateId: null, executionTimeMs: Date.now() - t0,
+            metadataLookupPerformed, similarPromptFound: false,
+            newTemplateCreated: false, promptStored,
+          },
+          processingSteps: llmSteps,
+        });
+      }
+    }
+
     // ── Invoke LLM ────────────────────────────────────────────────────────────
-    const enrichedMessage = metadataContext
-      ? `${message}\n\n---\n${metadataContext}`
+
+    // For transformation and source-vs-target queries, inject GitHub mapping context
+    // so the LLM knows the column-level transformation logic scanned from the repo.
+    const GITHUB_CONTEXT_TYPES = new Set([
+      "Transformation Validation",
+      "Record Count Validation",
+      "DDL Check",            // DDL fallback path (no mapping doc but LLM analysis)
+      "Consistency Check",
+      "CDC Validation",
+      "Source Minus Target",  // SMT fallback path (no mapping doc — LLM SQL comparison)
+    ]);
+
+    let githubMappingContext = null;
+    if (GITHUB_CONTEXT_TYPES.has(dqValidationType) || (!dqValidationType && tableRow)) {
+      const lookupName = tableRow?.table_name || extractTableFromMessageText(message);
+      if (lookupName) {
+        let gs = Date.now();
+        githubMappingContext = await buildTransformationMappingContext(lookupName);
+        pushStep(
+          "GitHub mapping context",
+          githubMappingContext
+            ? `Transformation mappings injected for "${lookupName}"`
+            : `No GitHub mappings found for "${lookupName}"`,
+          "transformation_mappings",
+          githubMappingContext ? "hit" : "miss",
+          gs
+        );
+        if (githubMappingContext) {
+          activityLog.log("repo", `GitHub transformation context loaded for "${lookupName}"`, { table: lookupName });
+        }
+      }
+    }
+
+    // Build the enriched message: base metadata + GitHub mapping context (when available)
+    const contextParts = [message];
+    if (metadataContext)      contextParts.push("---", metadataContext);
+    if (githubMappingContext) contextParts.push("---", githubMappingContext);
+    const enrichedMessage = contextParts.length > 1
+      ? contextParts.join("\n\n")
       : message;
 
     const history = [...dbHistory, { role: "user", content: enrichedMessage }];

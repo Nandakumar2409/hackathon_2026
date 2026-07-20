@@ -73,9 +73,18 @@ const RULES = [
     patterns: [
       /\bcdc\b/i,
       /change\s*data\s*capture/i,
-      /incremental\s+(?:load|validat)/i,
-      /changed?\s+(?:record|row|data)/i,
-      /\bdelta\s+(?:check|validat)/i,
+      /incremental\s+(?:load|check|validat|verif)/i,
+      /changed?\s+(?:record|row|data)\s+(?:check|validat|verif)/i,
+      /\bdelta\s+(?:check|validat|verif|load)/i,
+      /verify\s+(?:cdc|incremental|delta)\s+(?:load|record|data)/i,
+      /incremental\s+(?:record|row|data)\s+(?:loaded|verified?|checked?)/i,
+      /check\s+(?:incremental|cdc|delta)\s+(?:load|record|data)/i,
+      /\bwatermark\s+(?:check|validat)/i,
+      /\blsn\s+(?:check|validat|sequen)/i,
+      /new\s+(?:and\s+)?changed?\s+(?:record|row)\s+(?:load|verif|check)/i,
+      /(?:daily|hourly|nightly)\s+(?:load|batch)\s+(?:verif|check|validat)/i,
+      /incremental\s+load\s+(?:is|was|has\s+been)\s+(?:correct|complete|verified?)/i,
+      /changes?\s+(?:captured|replicated|synced?)\s+(?:correctly|to\s+target)/i,
     ],
   },
   {
@@ -152,6 +161,27 @@ const RULES = [
     patterns: [
       /referential\s+integrity/i,
       /integrity\s+(?:check|validat)/i,
+    ],
+  },
+  {
+    // Source Minus Target — detect any prompt asking to compare actual data rows
+    // between source and target (find records in source not present in target)
+    type: "Source Minus Target",
+    patterns: [
+      /source\s+minus\s+target/i,
+      /source\s*[-–]\s*target/i,
+      /records?\s+(?:in|from)\s+source\s+(?:not|missing)\s+(?:in|from)\s+target/i,
+      /verify\s+(?:the\s+)?(?:records?|data|table)/i,
+      /verify\s+(?:data|records?)\s+(?:in|against|vs\.?)\s+(?:source|target)/i,
+      /target\s+(?:records?|data)\s+(?:verified?|compared?|validated?|checked?)\s+against\s+source/i,
+      /compare\s+(?:source\s+and\s+target|target\s+(?:vs|against)\s+source)/i,
+      /missing\s+(?:records?|rows?)\s+(?:in|from)\s+target/i,
+      /records?\s+not\s+(?:loaded|migrated|transferred)\s+to\s+target/i,
+      /data\s+(?:not\s+)?(?:present|exist(?:ing)?)\s+in\s+target/i,
+      /source\s+(?:vs\.?|versus|against)\s+target\s+(?:record|data|row)/i,
+      /verify\s+(?:the\s+)?table\s+against\s+source/i,
+      /(?:check|validate|verify)\s+(?:target\s+)?data\s+against\s+source/i,
+      /find\s+(?:unmatched|missing|extra)\s+(?:records?|rows?)/i,
     ],
   },
 ];

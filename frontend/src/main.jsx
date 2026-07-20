@@ -432,6 +432,13 @@ function ChatPage() {
   const [execBatch,     setExecBatch]     = useState(null);
   const [batchProgress, setBatchProgress] = useState("");
 
+  // ── Prompt history (Up/Down arrow navigation, current session only) ────────
+  // Stores every prompt the user has sent this session. historyIdx tracks the
+  // current position while navigating (-1 = not navigating, at the live input).
+  const promptHistory    = useRef([]);   // ["oldest", ..., "newest"]
+  const historyIdx       = useRef(-1);   // -1 = not in history mode
+  const savedDraftInput  = useRef("");   // the in-progress text before Up was pressed
+
   const bottomRef    = useRef(null);
   const textareaRef  = useRef(null);
   const batchPollRef = useRef(null);
@@ -573,21 +580,84 @@ function ChatPage() {
 
   function handleInput(e) {
     setInput(e.target.value);
+    // If the user starts typing while browsing history, exit history mode
+    // so Down arrow eventually returns to their new text (not the old draft)
+    if (historyIdx.current !== -1) {
+      savedDraftInput.current = e.target.value;
+      historyIdx.current = -1;
+    }
     const ta = textareaRef.current;
     if (ta) { ta.style.height = "auto"; ta.style.height = `${ta.scrollHeight}px`; }
   }
 
   function handleKeyDown(e) {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); }
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); return; }
+
+    const history = promptHistory.current;
+    if (!history.length) return;
+
+    // Up arrow — navigate to older prompts (like terminal / ChatGPT)
+    if (e.key === "ArrowUp") {
+      // Only intercept when the cursor is at the very start of the input
+      // (or the input is empty), to avoid blocking normal text cursor movement.
+      const ta = textareaRef.current;
+      const atStart = !ta || ta.selectionStart === 0;
+      if (!atStart && historyIdx.current === -1) return;
+
+      e.preventDefault();
+      if (historyIdx.current === -1) {
+        // Save whatever the user was typing before pressing Up
+        savedDraftInput.current = input;
+      }
+      const nextIdx = historyIdx.current === -1
+        ? history.length - 1
+        : Math.max(0, historyIdx.current - 1);
+      historyIdx.current = nextIdx;
+      setInput(history[nextIdx]);
+      // Move cursor to end of the recalled text
+      setTimeout(() => {
+        if (textareaRef.current) {
+          const len = history[nextIdx].length;
+          textareaRef.current.setSelectionRange(len, len);
+        }
+      }, 0);
+      return;
+    }
+
+    // Down arrow — navigate back towards the draft / live input
+    if (e.key === "ArrowDown") {
+      if (historyIdx.current === -1) return; // not in history mode
+      e.preventDefault();
+      const nextIdx = historyIdx.current + 1;
+      if (nextIdx >= history.length) {
+        // Reached the end — restore the draft the user was typing
+        historyIdx.current = -1;
+        setInput(savedDraftInput.current);
+        setTimeout(() => {
+          if (textareaRef.current) {
+            const len = savedDraftInput.current.length;
+            textareaRef.current.setSelectionRange(len, len);
+          }
+        }, 0);
+      } else {
+        historyIdx.current = nextIdx;
+        setInput(history[nextIdx]);
+      }
+    }
   }
 
-  async function send() {
-    const message = input.trim();
+  async function send(overrideMessage) {
+    const message = (overrideMessage ?? input).trim();
     if (!message || loading) return;
     setInput("");
     if (textareaRef.current) textareaRef.current.style.height = "auto";
     setError("");
     setLoading(true);
+
+    // Record in prompt history and reset navigation cursor
+    promptHistory.current = [...promptHistory.current, message];
+    historyIdx.current    = -1;
+    savedDraftInput.current = "";
 
     const newUserMsg = { role: "user", content: message };
     const updatedMessages = [...messages, newUserMsg];
@@ -697,7 +767,16 @@ function ChatPage() {
               )}
               {messages.map((msg, i) =>
                 msg.role === "user" ? (
-                  <div key={i} className="msg-user"><div>{msg.content}</div></div>
+                  <div key={i} className="msg-user">
+                    <button
+                      className="msg-retry-btn"
+                      title="Retry this prompt"
+                      aria-label="Retry prompt"
+                      onClick={() => send(msg.content)}
+                      disabled={loading}
+                    >↺</button>
+                    <div>{msg.content}</div>
+                  </div>
                 ) : (
                   <div key={i} className="msg-assistant">
                     {msg.fromCache && (
